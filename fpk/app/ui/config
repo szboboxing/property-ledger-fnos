@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "property-ledger.main": {
+      "title": "物业台账",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/property-ledger",
+      "gatewaySocket": "app.sock",
+      "url": "/app/property-ledger/",
+      "allUsers": true
+    }
+  }
+}
