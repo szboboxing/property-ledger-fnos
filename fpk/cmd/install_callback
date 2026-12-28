@@ -1,0 +1,53 @@
+#!/bin/bash
+# 安装后初始化：记录访问端口、接收向导设置的管理员密码、生成会话密钥、建库建表（幂等，可重复执行）
+# 注意：生命周期脚本已由系统以应用用户（run-as=package）运行，不能再套 runuser
+# 安全：管理员密码只经环境变量传给建库进程，不写日志、不落盘
+LOG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+
+NODE_BIN=/var/apps/nodejs_v22/target/bin/node
+APP_DIR="$TRIM_APPDEST/server"
+
+[ -x "$NODE_BIN" ] || { echo "未找到 Node 运行时（nodejs_v22）" > "$LOG"; exit 1; }
+[ -d "$APP_DIR" ] || { echo "应用文件不完整（缺少 server 目录）" > "$LOG"; exit 1; }
+
+# ---- 记录访问端口（安装向导填写，缺省 8899）----
+PORT_RAW="${wizard_port:-}"
+[ -z "$PORT_RAW" ] && PORT_RAW=8899
+PORT_RAW=$(echo "$PORT_RAW" | tr -cd '0-9')
+if [ -z "$PORT_RAW" ] || [ ${#PORT_RAW} -gt 5 ]; then
+  echo "访问端口格式不正确（需为 1024-65535 的数字）：${wizard_port:-空}" > "$LOG"
+  exit 1
+fi
+PORT_NUM=$((10#$PORT_RAW))
+if [ "$PORT_NUM" -lt 1024 ] || [ "$PORT_NUM" -gt 65535 ]; then
+  echo "访问端口超出范围（1024-65535）：$PORT_NUM" > "$LOG"
+  exit 1
+fi
+mkdir -p "$TRIM_PKGETC" || { echo "配置目录不可写：$TRIM_PKGETC" > "$LOG"; exit 1; }
+printf '%s\n' "$PORT_NUM" > "$TRIM_PKGETC/port.conf" || { echo "写入端口配置失败" > "$LOG"; exit 1; }
+chmod 644 "$TRIM_PKGETC/port.conf" 2>/dev/null
+
+# ---- 管理员密码（安装向导填写，留空则默认 admin123；仅首次建库时生效）----
+ADMIN_PW="${wizard_admin_password:-}"
+if [ -n "$ADMIN_PW" ]; then
+  PW_LEN=${#ADMIN_PW}
+  if [ "$PW_LEN" -lt 6 ] || [ "$PW_LEN" -gt 192 ]; then
+    echo "管理员密码长度需为 6-64 位（当前 $PW_LEN 字节）" > "$LOG"
+    exit 1
+  fi
+fi
+
+# ---- 初始化数据库（自定义密码经 PL_ADMIN_PASSWORD 传入，不进 argv、不进日志）----
+OUT=$(PL_ADMIN_PASSWORD="$ADMIN_PW" "$NODE_BIN" "$APP_DIR/server.js" --init-only 2>&1)
+RC=$?
+
+if [ $RC -ne 0 ]; then
+  {
+    echo "数据库初始化失败（退出码 $RC）："
+    echo "$OUT" | tail -20
+    echo "诊断：APPDEST=$TRIM_APPDEST PKGVAR=$TRIM_PKGVAR USER=$(id -un)"
+  } > "$LOG"
+  exit 1
+fi
+
+exit 0
