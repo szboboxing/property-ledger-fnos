@@ -1,0 +1,16 @@
+#!/bin/bash
+# 卸载前：停止服务。用户数据（数据库/图片/日志）由系统按标准目录清理，脚本不做删除
+PIDF="$TRIM_PKGVAR/app.pid"
+SOCK="$TRIM_APPDEST/app.sock"
+APP_DIR="$TRIM_APPDEST/server"
+
+PKILL=/usr/bin/pkill
+[ -x "$PKILL" ] || PKILL=/bin/pkill
+
+if [ -f "$PIDF" ]; then
+  kill "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null
+  rm -f "$PIDF"
+fi
+"$PKILL" -f "$APP_DIR/server.js" 2>/dev/null
+rm -f "$SOCK"
+exit 0
