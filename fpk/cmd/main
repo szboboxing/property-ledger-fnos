@@ -1,0 +1,82 @@
+#!/bin/bash
+# 运行控制：start / stop / status
+NODE_BIN=/var/apps/nodejs_v22/target/bin/node
+APP_DIR="$TRIM_APPDEST/server"
+SOCK="$TRIM_APPDEST/app.sock"
+PIDF="$TRIM_PKGVAR/app.pid"
+PORTF="$TRIM_PKGETC/port.conf"
+LOG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+
+# 生命周期脚本环境 PATH 不含 /usr/bin、/usr/sbin，需绝对路径
+PKILL=/usr/bin/pkill
+[ -x "$PKILL" ] || PKILL=/bin/pkill
+
+# 读取安装向导写入的访问端口；缺失或非法则只跑网关（桌面访问不受影响）
+read_port() {
+  [ -f "$PORTF" ] || return 0
+  p=$(tr -cd '0-9' < "$PORTF" 2>/dev/null)
+  case "$p" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  [ ${#p} -gt 5 ] && return 0
+  p=$((10#$p))
+  if [ "$p" -ge 1024 ] && [ "$p" -le 65535 ]; then
+    echo "$p"
+  fi
+  return 0
+}
+
+wait_socket() {
+  # 等待网关 socket 就绪，最多 15 秒
+  i=0
+  while [ $i -lt 30 ]; do
+    [ -S "$SOCK" ] && return 0
+    sleep 0.5
+    i=$((i + 1))
+  done
+  return 1
+}
+
+case "$1" in
+  start)
+    if [ -S "$SOCK" ] && [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null; then
+      exit 0
+    fi
+    [ -x "$NODE_BIN" ] || { echo "未找到 Node 运行时（nodejs_v22）" > "$LOG"; exit 1; }
+    export PATH="/var/apps/nodejs_v22/target/bin:$PATH"
+    export NODE_BIN
+    APP_PORT=$(read_port)
+    if [ -n "$APP_PORT" ]; then
+      export APP_PORT
+    fi
+    rm -f "$SOCK"
+    # 生命周期脚本已以应用用户运行，直接启动即可
+    bash "$APP_DIR/start.sh" || { echo "服务进程启动失败" > "$LOG"; exit 1; }
+    if wait_socket; then
+      exit 0
+    fi
+    echo "启动失败：网关 socket 15 秒内未就绪，请到应用目录查看 $TRIM_PKGVAR/app.log" > "$LOG"
+    exit 1
+    ;;
+
+  stop)
+    if [ -f "$PIDF" ]; then
+      kill "$(cat "$PIDF" 2>/dev/null)" 2>/dev/null
+      rm -f "$PIDF"
+    fi
+    "$PKILL" -f "$APP_DIR/server.js" 2>/dev/null
+    rm -f "$SOCK"
+    exit 0
+    ;;
+
+  status)
+    if [ -S "$SOCK" ]; then
+      exit 0
+    fi
+    exit 3
+    ;;
+
+  *)
+    exit 1
+    ;;
+esac
