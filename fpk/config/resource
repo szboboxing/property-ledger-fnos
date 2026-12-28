@@ -1,0 +1,12 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "property-ledger/backups"
+      }
+    ]
+  },
+  "api-scope": [
+    "trim.file.userAccess"
+  ]
+}
