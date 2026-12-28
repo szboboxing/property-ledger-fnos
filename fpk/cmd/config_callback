@@ -1,0 +1,28 @@
+#!/bin/bash
+# 「应用设置 - 配置」提交回调：校验端口 → 写 port.conf → SIGUSR1 通知服务进程热切换端口
+# 注意：生命周期脚本由系统以应用用户运行，服务进程同用户，可直接发信号
+LOG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+
+PORT_RAW="${wizard_port:-}"
+PORT_RAW=$(echo "$PORT_RAW" | tr -cd '0-9')
+if [ -z "$PORT_RAW" ] || [ ${#PORT_RAW} -gt 5 ]; then
+  echo "访问端口格式不正确（需为 1024-65535 的数字）" > "$LOG"
+  exit 1
+fi
+PORT_NUM=$((10#$PORT_RAW))
+if [ "$PORT_NUM" -lt 1024 ] || [ "$PORT_NUM" -gt 65535 ]; then
+  echo "访问端口超出范围（1024-65535）：$PORT_NUM" > "$LOG"
+  exit 1
+fi
+
+mkdir -p "$TRIM_PKGETC" || { echo "配置目录不可写：$TRIM_PKGETC" > "$LOG"; exit 1; }
+printf '%s\n' "$PORT_NUM" > "$TRIM_PKGETC/port.conf" || { echo "写入端口配置失败" > "$LOG"; exit 1; }
+chmod 644 "$TRIM_PKGETC/port.conf" 2>/dev/null
+
+# 热切换：向本应用服务进程发 SIGUSR1（server.js 收到后重读 port.conf，先绑新端口再关旧端口）
+if pkill -USR1 -f "property-ledger/server\.js" 2>/dev/null; then
+  echo "访问端口已更新为 $PORT_NUM，已通知服务热切换" > "$LOG"
+else
+  echo "访问端口已更新为 $PORT_NUM（服务进程未运行，应用下次启动时生效）" > "$LOG"
+fi
+exit 0
