@@ -1,0 +1,31 @@
+[
+  {
+    "stepTitle": "升级设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "本次升级新增「独立访问端口」：手机、平板或公网可以用 http://NAS地址:端口/ 直接打开，飞牛桌面图标访问方式不变。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "访问端口",
+        "initValue": "8899",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写访问端口"
+          },
+          {
+            "pattern": "^[0-9]{4,5}$",
+            "message": "端口需为 4-5 位数字"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "如果你之前手动改过端口，请填回原来的端口号；一直只用飞牛桌面图标的话，保持 8899 即可。端口范围 1024-65535，公网访问请套 HTTPS 反向代理。"
+      }
+    ]
+  }
+]
