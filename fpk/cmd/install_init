@@ -1,0 +1,16 @@
+#!/bin/bash
+# 安装前检查：确认依赖的 Node 运行时已就绪
+LOG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+
+NODE_BIN=/var/apps/nodejs_v22/target/bin/node
+if [ ! -x "$NODE_BIN" ]; then
+  echo "缺少依赖：请先在应用中心安装 nodejs_v22（Node.js 22 运行时）后再安装本应用。" > "$LOG"
+  exit 1
+fi
+
+if ! "$NODE_BIN" -e "require('node:sqlite')" 2>/dev/null; then
+  echo "Node 运行时缺少内置 SQLite 模块（需要 22.5 以上版本），无法安装。" > "$LOG"
+  exit 1
+fi
+
+exit 0
