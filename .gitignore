@@ -1,0 +1,15 @@
+﻿# 产物与运行时数据
+fpk/app/server/
+fpk/dist/
+.data/
+.data-dev/
+*.fpk
+
+# 本地开发
+*.log
+node_modules/
+
+# 签名材料：私钥绝不能进仓库
+.signing/
+*.key
+*.csr
