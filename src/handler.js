@@ -18,6 +18,9 @@
 const PBKDF2_ITER = 60000;
 const SESSION_TTL = 30 * 24 * 3600;      // 30 天
 const MAX_INPUT = 8 * 1024 * 1024;
+// [v1.3.4] 静态资源（账单图背景图）随备份一起保存/恢复
+const ASSET_NAME_RE = /^bill-bg-[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i;
+const MAX_ASSET_FILE = 12 * 1024 * 1024;   // 单张资源文件上限
 
 const ALL_FEATS = ['bills', 'reports', 'leases', 'rooms', 'tenants', 'properties', 'settings'];
 const ROLES = ['admin', 'editor', 'viewer'];  // admin=总管理员, editor=可编辑, viewer=只读
@@ -782,6 +785,9 @@ async function handleApi(request, env, url) {
         const snap = await buildSnapshot(env);
         const qrPack = await packQrForBackup(env);
         if (qrPack) snap.qrImage = qrPack;
+        // [v1.3.4] 账单图背景图等静态资源一并进快照
+        const assetsPack = await packAssetsForBackup(env);
+        if (assetsPack) snap.assets = assetsPack;
         const dir = await kvGet(env, 'backup_dir');
         const res = await env.BACKUP.save(snap, dir);
         if (!res.ok) return bad(res.error || '备份保存失败。', 500);
@@ -815,9 +821,11 @@ async function handleApi(request, env, url) {
       case 'export': {
         await requireAdmin(env, request);
         const snap = await buildSnapshot(env);
-        // [fnOS 适配] 收款码图片随备份一并导出，换机恢复不丢图
+        // [fnOS 适配] 收款码图片、账单图背景图随备份一并导出，换机恢复不丢图
         const qrPack = await packQrForBackup(env);
         if (qrPack) snap.qrImage = qrPack;
+        const assetsPack = await packAssetsForBackup(env);
+        if (assetsPack) snap.assets = assetsPack;
         return ok(snap);
       }
 
@@ -833,6 +841,16 @@ async function handleApi(request, env, url) {
           }
         } catch (_) { /* 图片恢复失败不影响数据恢复结果 */ }
         return ok(counts);
+      }
+
+      // [v1.3.4] 从备份恢复静态资源（账单图背景图）：前端逐张调用，单请求体不超过 8MB 上限
+      case 'import_asset': {
+        await requireAdmin(env, request);
+        const name = String(inObj.name || '').trim();
+        if (!ASSET_NAME_RE.test(name)) return bad('不支持的资源文件名。');
+        const restored = await restoreAssetFromBackup(env, name, inObj.dataUrl);
+        if (!restored) return bad('资源数据无效或写入失败：' + name);
+        return ok({ name, restored: true });
       }
 
       case 'change_password': {
@@ -870,7 +888,7 @@ async function handleApi(request, env, url) {
       // [v1.2.7] Excel 导出：生成 CSV（UTF-8 BOM），浏览器直接下载
       case 'export_excel': {
         await requireLogin(env, request);
-        const type = String(inObj.type || 'bills');  // bills | leases | tenants | properties | payments
+        const type = String(inObj.type || url.searchParams.get('type') || 'bills');  // bills | leases | tenants | properties | payments
         const m = metaOf(type);
         const rows = (await env.DB.prepare(`SELECT * FROM ${m.table} ORDER BY id`).all()).results || [];
         const data = rows.map(r => rowOut(m, r, m.table === 'users'));
@@ -1069,4 +1087,36 @@ async function restoreQrFromBackup(env, qrImage) {
   await env.BUCKET.put(key, bytes, { httpMetadata: { contentType: type } });
   await kvWrite(env, 'pay_qrcode', 'qr/' + key + '?v=' + Date.now());
   return true;
+}
+
+/* ---------------- fnOS 适配补充（v1.3.4：备份包含静态资源） ---------------- */
+/**
+ * 读出要随备份一起保存的静态资源（账单图背景图 bill-bg-*.jpg 等），打包成 base64。
+ * 文件来自 env.ASSETS：数据目录 assets/ 覆盖优先，其次安装包 public/。
+ * 快照体积：21 张背景图原图约 22MB，base64 后约 29MB（无损，恢复后与备份时一致）。
+ */
+async function packAssetsForBackup(env) {
+  const A = env.ASSETS;
+  if (!A || typeof A.listNames !== 'function' || typeof A.readRaw !== 'function') return null;
+  const images = [];
+  for (const name of A.listNames(ASSET_NAME_RE)) {
+    const buf = A.readRaw(name);
+    if (!buf || !buf.length || buf.length > MAX_ASSET_FILE) continue;
+    const type = /\.png$/i.test(name) ? 'image/png' : /\.webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
+    images.push({ name, contentType: type, size: buf.length, dataUrl: 'data:' + type + ';base64,' + buf.toString('base64') });
+  }
+  return images.length ? { images } : null;
+}
+
+/** 从备份恢复单张静态资源：校验文件名/数据格式后写入数据目录 assets/（原子写，跨升级保留） */
+async function restoreAssetFromBackup(env, name, dataUrl) {
+  const n = String(name || '').trim();
+  if (!ASSET_NAME_RE.test(n) || n !== n.split(/[\\/]/).pop()) return false;
+  const m = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(String(dataUrl || ''));
+  if (!m) return false;
+  let bytes;
+  try { bytes = Buffer.from(m[2], 'base64'); } catch (_) { return false; }
+  if (!bytes.length || bytes.length > MAX_ASSET_FILE) return false;
+  if (!env.ASSETS || typeof env.ASSETS.writeRaw !== 'function') return false;
+  return env.ASSETS.writeRaw(n, bytes);
 }
