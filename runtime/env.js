@@ -28,6 +28,7 @@ export function resolvePaths({ root, dataDir, confDir } = {}) {
     qrDir: path.join(data, 'qr'),
     secretFile: path.join(conf, 'secret.key'),
     assetDir: path.join(appRoot, 'public'),
+    assetUserDir: path.join(data, 'assets'),   // [v1.3.4] 用户目录覆盖资源（备份恢复的账单图背景图），跨升级保留
     schemaFile: path.join(appRoot, 'db', 'schema.sql'),
     seedFile: path.join(appRoot, 'db', 'seed.sql'),
   };
@@ -135,7 +136,7 @@ export function createEnv(options = {}) {
     env: {
       DB: db,
       BUCKET: new R2Bucket(paths.qrDir),
-      ASSETS: new AssetsBinding(paths.assetDir),
+      ASSETS: new AssetsBinding(paths.assetDir, paths.assetUserDir),
       BACKUP: new BackupStore({
         dataDir: paths.dataDir,
         shareDir: resolveShareDir(process.env.TRIM_APPDEST),
