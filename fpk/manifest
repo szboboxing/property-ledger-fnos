@@ -1,5 +1,5 @@
 appname=property-ledger
-version=1.3.0
+version=1.3.4
 display_name=物业台账
 desc=房东的自动记账员：房产、租客、租约、账单、收款、经验库一站式管理，按月自动出账、逾期提醒、押金分开管理，支持 JSON 快照备份与恢复。数据全部保存在 NAS 本机，不上传任何云端服务。
 source=thirdparty
@@ -10,3 +10,8 @@ maintainer_url=https://github.com/szboboxing
 distributor=szboboxing
 distributor_url=https://github.com/szboboxing
 os_min_version=1.2.1200
+
+changelog             = v1.3.4 更新：备份快照（一键备份到 NAS / 导出）新增账单图背景图等静态资源：21 张背景图随快照一起打包（无损原图，备份文件约 30MB），换机或重装后「从备份恢复」即可还原数据、账号、收款码与全部背景图；恢复的背景图存放在数据目录，应用升级不丢失。
+
+desktop_uidir=
+desktop_applaunchname=
