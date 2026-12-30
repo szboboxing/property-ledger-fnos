@@ -58,6 +58,7 @@ input,select,textarea{font-family:inherit;font-size:15px;color:var(--text)}
 }
 .glass::after{content:'';position:absolute;top:0;left:12%;right:12%;height:1px;pointer-events:none;
   background:linear-gradient(90deg,transparent,rgba(255,240,200,.55),transparent)}
+html[data-viewer="1"] [data-edit],html[data-viewer="1"] [data-del],html[data-viewer="1"] [data-arch],html[data-viewer="1"] [data-end],html[data-viewer="1"] [data-delitem],html[data-viewer="1"] [data-delpay],html[data-viewer="1"] [data-act="pay"],html[data-viewer="1"] [data-act="edit"],html[data-viewer="1"] [data-act="del"]{display:none!important}
 .card{padding:18px 20px}
 
 /* ---------- 鎏金图标块（金系统一色系） ---------- */
@@ -774,7 +775,7 @@ html[data-style=morandi] .watermark{opacity:.7}
 /* ============================================================
    工具函数
    ============================================================ */
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.3.4';
 const $  = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 function esc(s){ return String(s == null ? '' : s)
@@ -859,6 +860,7 @@ const API = {
   uploadQr: (dataUrl) => apiCall('upload_qr', { dataUrl }),
   exportSnapshot: () => apiCall('export', {}),
   importSnapshot: (snap) => apiCall('import', { snapshot:snap }),
+  importAsset: (name, dataUrl) => apiCall('import_asset', { name, dataUrl }),   /* [v1.3.4] 逐张恢复账单图背景图等静态资源 */
   backupInfo: () => apiCall('backup_info', {}),
   backupToNas: () => apiCall('backup_to_nas', {}),
   setBackupDir: (dir) => apiCall('set_backup_dir', { dir }),
@@ -989,10 +991,13 @@ const NAV = [
 const TABS = ['dashboard','bills','leases','reports','more'];
 let currentPage = 'dashboard';
 
+function isViewer(){ return !!(session && session.role === 'viewer'); }
+function viewerLock(){ return isViewer() ? ' disabled title="只读用户无法操作"' : ''; }
 function navAllowed(key){
   const n = NAV.find(x => x.key === key);
   if (!n) return false;
   if (n.feat === 'admin') return !!(session && session.isAdmin);
+  if (key === 'settings' && isViewer()) return false;
   if (!n.feat) return true;
   return userHasFeature(session, n.feat);
 }
@@ -1191,7 +1196,7 @@ RENDER.properties = async function(){
   }).join('');
   $('#pageRoot').innerHTML =
     '<div class="page-head"><div class="ico g-amber">🏢</div><div><h2>物业</h2><div class="sub">楼盘 / 楼栋 / 院落</div></div>' +
-      '<div class="spacer"></div><button class="btn" id="addProp">＋ 新建物业</button></div>' +
+      '<div class="spacer"></div><button class="btn" id="addProp"' + viewerLock() + '>＋ 新建物业</button></div>' +
     '<div class="tile-grid">' + (tiles || '') + '</div>' +
     (data.properties.length ? '' : '<div class="glass card">' + emptyBox('🏢', '还没有物业，点击右上角「新建物业」开始登记') + '</div>');
 
@@ -1264,7 +1269,7 @@ RENDER.rooms = async function(){
   }).join('');
   $('#pageRoot').innerHTML =
     '<div class="page-head"><div class="ico g-green">🚪</div><div><h2>房间</h2><div class="sub">可出租单元，退租后历史保留</div></div>' +
-      '<div class="spacer"></div><button class="btn" id="addRoom">＋ 新建房间</button></div>' +
+      '<div class="spacer"></div><button class="btn" id="addRoom"' + viewerLock() + '>＋ 新建房间</button></div>' +
     '<div class="toolbar"><select class="select" id="propFilter"><option value="0">全部物业</option>' +
       data.properties.map(p => '<option value="' + p.id + '"' + (filterProp === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') +
     '</select><span class="t-dim">共 ' + list.length + ' 个房间</span></div>' +
@@ -1338,7 +1343,7 @@ RENDER.tenants = async function(){
   }).join('');
   $('#pageRoot').innerHTML =
     '<div class="page-head"><div class="ico g-pink">👥</div><div><h2>租客</h2><div class="sub">租客档案可复用，退租后保留</div></div>' +
-      '<div class="spacer"></div><button class="btn" id="addTenant">＋ 新建租客</button></div>' +
+      '<div class="spacer"></div><button class="btn" id="addTenant"' + viewerLock() + '>＋ 新建租客</button></div>' +
     '<div class="tile-grid">' + (tiles || '') + '</div>' +
     (data.tenants.length ? '' : '<div class="glass card">' + emptyBox('👥','还没有租客档案，点击「新建租客」添加') + '</div>');
 
@@ -1406,7 +1411,7 @@ RENDER.leases = async function(){
   }).join('');
   $('#pageRoot').innerHTML =
     '<div class="page-head"><div class="ico g-purple">📄</div><div><h2>租约</h2><div class="sub">签订租约后按周期自动出账</div></div>' +
-      '<div class="spacer"></div><button class="btn" id="addLease">＋ 新建租约</button></div>' +
+      '<div class="spacer"></div><button class="btn" id="addLease"' + viewerLock() + '>＋ 新建租约</button></div>' +
     '<div class="toolbar"><select class="select" id="leaseStatus">' +
       '<option value="all"' + (statusFilter==='all'?' selected':'') + '>全部状态</option>' +
       '<option value="active"' + (statusFilter==='active'?' selected':'') + '>生效中</option>' +
@@ -1614,7 +1619,7 @@ function openLeaseDetail(id){
     '</div>' +
     (l.note ? '<div class="note-box">' + esc(l.note) + '</div>' : '') +
     '<div class="sub-table-h">🧾 账单（' + bills.length + ' 张）<span class="spacer"></span>' +
-      '<button class="btn sm ghost" id="ldBackfill">＋ 补录账单</button></div>' +
+      '<button class="btn sm ghost" id="ldBackfill"' + viewerLock() + '>＋ 补录账单</button></div>' +
     (bills.length ? '<div class="tbl-wrap" style="max-height:300px;overflow-y:auto"><table class="tbl rsp"><thead><tr><th>账期</th><th>到期日</th><th class="num">应收</th><th class="num">已收</th><th>状态</th><th></th></tr></thead><tbody>' +
       bills.map(b => '<tr><td data-label="账期">' + fmtDate(b.periodStart) + ' ~ ' + fmtDate(b.periodEnd) + '</td>' +
         '<td data-label="到期日">' + fmtDate(b.dueDate) + '</td>' +
@@ -1982,8 +1987,8 @@ RENDER.bills = async function(){
   $('#pageRoot').innerHTML =
     '<div class="page-head"><div class="ico g-amber">🧾</div><div><h2>账单</h2><div class="sub">按租约周期自动出账，支持补录与批量结清</div></div>' +
       '<div class="spacer"></div><button class="btn ghost" id="backfillBtn">📥 补录账单</button>' +
-      '<button class="btn" id="batchPayBtn"' + (selCount ? '' : ' disabled') + '>💸 批量标记已付(' + selCount + ')</button>' +
-      '<button class="btn" id="settleBtn"' + (selCount ? '' : ' disabled') + '>✅ 结清所选(' + selCount + ')</button></div>' +
+      '<button class="btn" id="batchPayBtn"' + (selCount && !isViewer() ? '' : ' disabled') + '>💸 批量标记已付(' + selCount + ')</button>' +
+      '<button class="btn" id="settleBtn"' + (selCount && !isViewer() ? '' : ' disabled') + '>✅ 结清所选(' + selCount + ')</button></div>' +
     '<div class="toolbar">' +
       '<select class="select" id="stFilter">' +
         '<option value="all"' + (stFilter==='all'?' selected':'') + '>全部状态</option>' +
@@ -2292,11 +2297,16 @@ async function showBillImage(billId){
   const room = roomOf(b.roomId), prop = room ? propOf(room) : null;
 
   const W = 750;
+  _cloudImg = new Image(); _cloudImg.src = 'bill-bg-cloud.jpg';
+  const rImgs = ['bill-bg-r2-01.jpg','bill-bg-r2-02.jpg','bill-bg-r2-03.jpg','bill-bg-r2-04.jpg','bill-bg-r2-05.jpg','bill-bg-r2-06.jpg','bill-bg-r2-07.jpg','bill-bg-r2-08.jpg','bill-bg-r2-09.jpg','bill-bg-r2-10.jpg','bill-bg-r2-11.jpg','bill-bg-r2-12.jpg','bill-bg-r2-13.jpg','bill-bg-r2-14.jpg','bill-bg-r2-15.jpg','bill-bg-r2-16.jpg','bill-bg-r2-17.jpg','bill-bg-r2-18.jpg','bill-bg-r2-19.jpg','bill-bg-r2-20.jpg'];
+  _randImg = new Image(); _randImg.src = rImgs[Math.floor(Math.random() * rImgs.length)];
+  let billBgName = '随机'; try { billBgName = BILL_BG_NAMES[parseInt(localStorage.getItem('billBg') || '0')]; } catch(e){}
   const mask = openModal(
     '<div class="modal-head"><div class="ico sm g-amber">🖼️</div><h3>账单图预览</h3>' +
       '<button class="modal-x" data-act="x">✕</button></div>' +
     '<div style="text-align:center"><canvas id="billCanvas" style="max-width:100%;border-radius:14px;box-shadow:var(--shadow)"></canvas></div>' +
     '<div class="modal-foot"><button class="btn ghost" data-act="x">关闭</button>' +
+      '<button class="btn sm ghost" id="billBgSwitch" style="margin-left:auto;font-size:13px">🎨 ' + billBgName + '</button>' +
       '<button class="btn" id="dlPng">⬇️ 下载 PNG</button></div>', { size:'lg' });
   mask.addEventListener('click', e => { if (e.target.closest('[data-act="x"]')) closeModal(mask); });
 
@@ -2307,27 +2317,70 @@ async function showBillImage(billId){
   /* 两遍绘制：先量内容高度（offscreen 不设尺寸），再按实际高度出图 */
   const measure = {};
   const qrImg = await new Promise(res => { if (!qrSrc){ res(null); return; } const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = qrSrc; });
-  const draw = (ctx, H) => {
+  /* ============================================================
+   账单图背景风格（5 款）
+   ============================================================ */
+function billBg0(ctx, W, H){ /* 随机 - CSS background 处理 */ }
+function billBg2(ctx, W, H){ /* 曲线渐变 */
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#EEF2F7'); g.addColorStop(0.5, '#F5F0EB'); g.addColorStop(1, '#FFFFFF');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const colors = ['#A0B5C4', '#B8C8D4', '#C4D0D8'];
+  colors.forEach((c, i) => {
+    ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.3;
+    ctx.beginPath();
+    for(let x = 0; x <= W; x += 5){
+      const y = 100 + i*40 + Math.sin(x/80 + i) * 15;
+      if(x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+  const g2 = ctx.createLinearGradient(0, 0, W, 0);
+  g2.addColorStop(0, '#7B9EB5'); g2.addColorStop(1, '#A8C4D4');
+  ctx.fillStyle = g2; ctx.fillRect(0, 0, W, 8);
+}
+function billBg5(ctx, W, H){ /* 云彩 - CSS background 处理 */ }
+var _cloudImg = null, _randImg = null;
+const BILL_BGS = [billBg0, billBg2, billBg5];
+const BILL_BG_NAMES = ['随机', '曲线渐变', '云彩'];
 
-  /* 底色（仅实际出图时画；量高时 canvas 未设尺寸，跳过） */
+const draw = (ctx, H) => {
+
+  /* 背景风格（仅实际出图时画） */
   if (H != null){
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#f6f8fd'; ctx.fillRect(0, 0, W, 8);
+    const bgIdx = (() => { let i = 0; try { i = parseInt(localStorage.getItem('billBg') || '0'); } catch(e){} if (isNaN(i) || i < 0 || i >= BILL_BGS.length) i = 0; return i; })();
+    if (bgIdx === 1){ BILL_BGS[bgIdx](ctx, W, H); }
+    /* 随机和云彩用 CSS background */
+    const canvasEl = document.getElementById('billCanvas');
+    if (bgIdx === 0){
+      const rImgs = ['bill-bg-r2-01.jpg','bill-bg-r2-02.jpg','bill-bg-r2-03.jpg','bill-bg-r2-04.jpg','bill-bg-r2-05.jpg','bill-bg-r2-06.jpg','bill-bg-r2-07.jpg','bill-bg-r2-08.jpg','bill-bg-r2-09.jpg','bill-bg-r2-10.jpg','bill-bg-r2-11.jpg','bill-bg-r2-12.jpg','bill-bg-r2-13.jpg','bill-bg-r2-14.jpg','bill-bg-r2-15.jpg','bill-bg-r2-16.jpg','bill-bg-r2-17.jpg','bill-bg-r2-18.jpg','bill-bg-r2-19.jpg','bill-bg-r2-20.jpg'];
+      canvasEl.style.backgroundImage = "url('" + rImgs[Math.floor(Math.random() * rImgs.length)] + "')";
+      canvasEl.style.backgroundSize = 'cover';
+      canvasEl.style.backgroundPosition = 'center';
+    } else if (bgIdx === 2){
+      canvasEl.style.backgroundImage = "url('bill-bg-cloud.jpg')";
+      canvasEl.style.backgroundSize = 'cover';
+      canvasEl.style.backgroundPosition = 'center';
+    } else {
+      canvasEl.style.backgroundImage = 'none';
+    }
   }
   void qrImg;
 
   let y = 66;
   ctx.textAlign = 'center'; ctx.fillStyle = '#0f172a';
   ctx.font = '700 30px ' + FONT;
-  ctx.fillText(landlord, W/2, y);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('租 金 账 单', W/2, y);
   y += 34;
   ctx.font = '600 22px ' + FONT;
   ctx.fillStyle = '#475569';
-  ctx.fillText('租 金 账 单', W/2, y);
+  ctx.fillText('To: ' + (() => { const n = tenantName(b.tenantId) || ''; return n.length >= 3 ? n[0] + '*'.repeat(n.length - 2) + n.slice(-1) : n[0] + '*'.repeat(Math.max(0, n.length - 1)); })(), W/2, y);
   y += 14;
   ctx.font = '400 15px -apple-system,sans-serif'; ctx.fillStyle = '#94a3b8';
   ctx.fillText('账单编号 #' + b.id + ' · ' + todayStr(), W/2, y);
-  y += 24;
+  y += 34;
   ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(48, y); ctx.lineTo(W-48, y); ctx.stroke();
 
@@ -2340,7 +2393,7 @@ async function showBillImage(billId){
     y += rowH;
   };
   infoRow('物业 / 房间', (prop ? prop.name + ' · ' : '') + (room ? room.name : '—'));
-  infoRow('租客', tenantName(b.tenantId) + ((data.tenants.find(t => t.id === b.tenantId) || {}).phone ? '（' + (data.tenants.find(t => t.id === b.tenantId) || {}).phone + '）' : ''));
+  infoRow('租客', (() => { const n = tenantName(b.tenantId) || ''; const t = data.tenants.find(x => x.id === b.tenantId) || {}; const masked = n.length >= 3 ? n[0] + '*'.repeat(n.length - 2) + n.slice(-1) : n[0] + '*'.repeat(Math.max(0, n.length - 1)); const ph = t.phone ? '（' + String(t.phone).replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2') + '）' : ''; return masked + ph; })());
   infoRow('账期', fmtDate(b.periodStart) + ' 至 ' + fmtDate(b.periodEnd));
   infoRow('应付截止', fmtDate(b.dueDate));
   y += 6;
@@ -2364,7 +2417,9 @@ async function showBillImage(billId){
   drawLine('剩余待收', r2(Math.max(0, total - paid)), true);
 
   y += 34;
-  ctx.textAlign = 'left'; ctx.font = '400 15px -apple-system,"PingFang SC",sans-serif'; ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'left'; ctx.font = '600 17px -apple-system,"PingFang SC",sans-serif'; ctx.fillStyle = '#334155';
+  ctx.fillText(landlord + '  温馨提示：', 52, y); y += 24;
+  ctx.font = '400 15px -apple-system,"PingFang SC",sans-serif'; ctx.fillStyle = '#64748b';
   wrapText(ctx, notice, W - 104).forEach(line => { ctx.fillText(line, 52, y); y += 24; });
 
   /* 收款码区：页面居中，无码时也给占位，视觉重心不偏 */
@@ -2375,9 +2430,14 @@ async function showBillImage(billId){
   ctx.fillText(qrImg ? '扫码支付' : '扫码支付（未设置收款码）', W/2, qy);
   const qy2 = qy + 16;
   if (qrImg){
+    /* 按原图比例缩放，避免压扁：短边填满 qs，长边等比缩放 */
+    const iw = qrImg.naturalWidth || qs, ih = qrImg.naturalHeight || qs;
+    const scale = qs / Math.min(iw, ih);
+    const dw = iw * scale, dh = ih * scale;
+    const dx = qx + (qs - dw) / 2, dy = qy2 + (qs - dh) / 2;
     ctx.fillStyle = '#fff'; ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1;
     ctx.fillRect(qx - 10, qy2 - 10, qs + 20, qs + 20); ctx.strokeRect(qx - 10, qy2 - 10, qs + 20, qs + 20);
-    ctx.drawImage(qrImg, qx, qy2, qs, qs);
+    ctx.drawImage(qrImg, dx, dy, dw, dh);
   } else {
     ctx.fillStyle = '#f8fafc'; ctx.strokeStyle = '#e2e8f0';
     ctx.fillRect(qx - 10, qy2 - 10, qs + 20, qs + 20); ctx.strokeRect(qx - 10, qy2 - 10, qs + 20, qs + 20);
@@ -2402,10 +2462,22 @@ async function showBillImage(billId){
   const H = Math.max(1000, Math.ceil(measure.contentH || 1180));
   canvas.width = W * dpr; canvas.height = H * dpr;
   canvas.style.width = Math.min(560, W) + 'px';
-  canvas.style.height = 'auto';
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
-  draw(ctx, H);   /* 底色在 draw 内部按 H 画 */
+  draw(ctx, H);
+  
+
+  $('#billBgSwitch', mask).addEventListener('click', () => {
+    let idx = (() => { try { return parseInt(localStorage.getItem('billBg') || '0'); } catch(e){ return 0; } })();
+    idx = (idx + 1) % BILL_BGS.length;
+    try { localStorage.setItem('billBg', String(idx)); } catch(e){}
+    const btn = $('#billBgSwitch', mask);
+    btn.textContent = '🎨 ' + BILL_BG_NAMES[idx];
+    /* 重绘 */
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw(ctx, H);
+  });
 
   $('#dlPng', mask).addEventListener('click', () => {
     const a = document.createElement('a');
@@ -2874,9 +2946,9 @@ RENDER.settings = async function(){
       '<div class="sec-head"><h3>💾 数据备份与恢复</h3><span class="hint">数据保存在本机 SQLite，建议定期备份到 NAS 目录</span></div>' +
       '<div style="font-size:12.5px;line-height:1.75;color:var(--muted);background:rgba(217,181,125,.05);border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;margin-bottom:12px">' +
         '<div style="color:var(--text);font-weight:600;margin-bottom:4px">📖 备份说明</div>' +
-        '<b style="color:var(--text)">① 一键备份到 NAS（推荐）</b>：点「一键备份」，服务器把物业、房间、租客、租约、账单、杂费、收款、经验、账号和全部设置打包，直接写入下方 NAS 目录（文件管理器可见）。<br>' +
-        '<b style="color:var(--text)">② 备份目录可自选（可选）</b>：点「选择目录」在文件管理器中指定任意文件夹（系统自动授权），备份就写到那里；点「默认」恢复为应用共享目录。收款码图片已一并打包，换机恢复不丢图。<br>' +
-        '<b style="color:var(--text)">🔁 迁移 / 换部署</b>：新部署「从备份恢复」选择 NAS 目录中的备份文件，数据、账号、收款码全部还原，<b>全程不用手动搬数据库</b>。<br>' +
+        '<b style="color:var(--text)">① 一键备份到 NAS（推荐）</b>：点「一键备份」，服务器把物业、房间、租客、租约、账单、杂费、收款、经验、账号和全部设置打包，再加上收款码图片与账单图背景图（21 张，备份文件约 30MB），直接写入下方 NAS 目录（文件管理器可见）。<br>' +
+        '<b style="color:var(--text)">② 备份目录可自选（可选）</b>：点「选择目录」在文件管理器中指定任意文件夹（系统自动授权），备份就写到那里；点「默认」恢复为应用共享目录。<br>' +
+        '<b style="color:var(--text)">🔁 迁移 / 换部署</b>：新部署「从备份恢复」选择 NAS 目录中的备份文件，数据、账号、收款码、账单图背景图全部还原，<b>全程不用手动搬数据库</b>。<br>' +
         '<b style="color:var(--text)">⚠️ 恢复注意</b>：导入会先清空再整体覆盖当前数据（数据库事务保护，中途失败自动回滚，不会出现半份数据）；备份 JSON 含登录密码哈希，请像钥匙一样妥善保管，建议存到网盘或 U 盘。' +
       '</div>' +
       '<div id="qbStats" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;font-size:12px"></div>' +
@@ -3057,19 +3129,32 @@ async function importData(file){
     return toast('这不是有效的台账备份文件。', 'err');
   const counts = ['properties','rooms','tenants','leases','bills','billItems','payments','knowledge','users']
     .map(k => (d[k] || []).length).join(' / ');
+  /* [v1.3.4] 备份里带的静态资源（账单图背景图）：单独逐张恢复，避免超大请求体 */
+  const assets = (snap.assets && Array.isArray(snap.assets.images)) ? snap.assets.images : [];
   const ok = await confirmBox(
     '导入将 <b>清空并覆盖</b> 服务器上当前全部数据（含账号与密码），操作不可恢复。<br><br>' +
     '备份时间：' + esc((snap.exportedAt || '').replace('T',' ').slice(0,16) || '未知') + '<br>' +
-    '数据规模（物业/房间/租客/租约/账单/杂费/收款/经验/用户）：<b>' + counts + '</b><br><br>确定继续导入吗？',
+    '数据规模（物业/房间/租客/租约/账单/杂费/收款/经验/用户）：<b>' + counts + '</b><br>' +
+    '账单图背景图：' + (assets.length ? '将一并恢复 <b>' + assets.length + '</b> 张' : '无') + '<br><br>确定继续导入吗？',
     { okDanger:true, okText:'覆盖导入', title:'从备份恢复' });
   if (!ok) return;
   try {
-    const r = await API.importSnapshot(snap);
+    const payload = Object.assign({}, snap);
+    delete payload.assets;               /* 资源单独恢复，数据导入请求保持小体积 */
+    const r = await API.importSnapshot(payload);
+    let okA = 0, failA = 0;
+    if (assets.length) toast('数据已恢复，正在还原账单图背景图 0/' + assets.length + '…');
+    for (let i = 0; i < assets.length; i++) {
+      const a = assets[i] || {};
+      try { await API.importAsset(String(a.name || ''), String(a.dataUrl || '')); okA++; }
+      catch(e){ failA++; }
+    }
     if (r && r.resetUsers && r.resetUsers.length){
       alert('以下账号的密码来自 PHP 版（bcrypt），已统一重置为临时密码：' + r.tempPassword + '\n\n' +
         r.resetUsers.join('、') + '\n\n请登录后立即在「设置 → 修改密码」中修改。');
     }
-    toast('数据已恢复，请使用备份中的账号重新登录', 'ok');
+    if (failA) alert('账单图背景图恢复完成 ' + okA + ' 张，失败 ' + failA + ' 张（不影响数据）。可在「设置」重新导入一次备份补全。');
+    toast('数据已恢复' + (assets.length ? '（背景图 ' + okA + '/' + assets.length + ' 张）' : '') + '，请使用备份中的账号重新登录', 'ok');
     doLogout();
   } catch(err){ toast('导入失败：' + err.message, 'err'); }
 }
@@ -3083,6 +3168,7 @@ function showLogin(){
   setTimeout(() => { $('#loginUser').focus(); }, 60);
 }
 function showApp(){
+  if (isViewer()) document.documentElement.setAttribute('data-viewer','1'); else document.documentElement.removeAttribute('data-viewer');
   $('#loginView').classList.add('hidden');
   $('#appView').classList.remove('hidden');
   $('#sidebar').classList.remove('hidden');
@@ -3090,7 +3176,7 @@ function showApp(){
   $('#sbName').textContent = session.displayName;
   $('#sbRole').textContent = session.isAdmin ? '总管理员' : (session.role === 'viewer' ? '只读用户' : '普通用户');
   $('#tbUser').textContent = session.displayName + (session.isAdmin ? '（管理员）' : session.role === 'viewer' ? '（只读）' : '');
-  $('#sbVer').textContent = 'v' + APP_VERSION + ' · 服务器数据';
+  $('#sbVer').textContent = 'v' + APP_VERSION;
   renderNav();
   go('dashboard');
   /* [v1.2.7] 移动端侧栏抽屉 + 手势 */
@@ -3246,6 +3332,7 @@ async function init(){
     if (!PL_STYLES.find(x => x.id === s)) s = 'morandi';
     document.documentElement.setAttribute('data-style', s);
     try { localStorage.setItem('pl_style', s); } catch(e){}
+    if (isViewer()) document.documentElement.setAttribute('data-viewer','1'); else document.documentElement.removeAttribute('data-viewer');
     if (s === 'morandi') plPaintIcons(); else plRestoreIcons();
     syncStyleBtns();
     plScheduleIcons();
