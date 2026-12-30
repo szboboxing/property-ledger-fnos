@@ -1,6 +1,6 @@
 {
   "name": "property-ledger-fnos",
-  "version": "1.3.0",
+  "version": "1.3.4",
   "private": true,
   "type": "module",
   "description": "物业管理台账 · 飞牛 fnOS 版（原生应用 + Node 运行时 + node:sqlite）",
