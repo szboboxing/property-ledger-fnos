@@ -775,7 +775,7 @@ html[data-style=morandi] .watermark{opacity:.7}
 /* ============================================================
    工具函数
    ============================================================ */
-const APP_VERSION = '1.3.4';
+const APP_VERSION = '1.3.5';
 const $  = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 function esc(s){ return String(s == null ? '' : s)
@@ -1384,7 +1384,7 @@ function tenantForm(t){
 /* ============================================================
    租约
    ============================================================ */
-const CYCLE_NAMES = { 0:'月付', 1:'季付' };
+const CYCLE_NAMES = { 0:'月付', 1:'季付', 2:'年付' };
 RENDER.leases = async function(){
   await loadAll();
   let statusFilter = window.__leaseStatusFilter || 'all';
@@ -1398,14 +1398,15 @@ RENDER.leases = async function(){
       '<td data-label="房间" class="t-primary clickable" data-open="' + l.id + '">' + esc(roomName(l.roomId)) + '</td>' +
       '<td data-label="租客">' + esc(tenantName(l.tenantId)) + '</td>' +
       '<td data-label="租期">' + fmtDate(l.startDate) + ' ~ ' + (l.endDate ? fmtDate(l.endDate) : '长期') + '</td>' +
-      '<td data-label="月租金" class="num">' + money(l.rentAmount) + '</td>' +
+      '<td data-label="租金" class="num">' + money(l.rentAmount) + (l.paymentCycle === 2 ? ' <span class="t-dim">/年</span>' : '') + '</td>' +
       '<td data-label="押金" class="num">' + money(r2((l.houseDeposit||0) + (l.utilityDeposit||0))) + '</td>' +
-      '<td data-label="付租">' + CYCLE_NAMES[l.paymentCycle] + ' · 每月 ' + l.paymentDay + ' 号</td>' +
+      '<td data-label="收费">' + CYCLE_NAMES[l.paymentCycle] + (l.paymentCycle === 2 ? '' : ' · 每月 ' + l.paymentDay + ' 号') + '</td>' +
       '<td data-label="账单" class="num">' + bills.length + ' 张' + (due > 0 ? '<div class="t-dim">待收 ' + money(due) + '</div>' : '') + '</td>' +
       '<td data-label="状态">' + (active ? '<span class="badge st-active"><i></i>生效中</span>' : '<span class="badge st-ended"><i></i>已终止</span>') + '</td>' +
       '<td class="act-cell" data-label="操作">' +
         '<button class="link-btn" data-open="' + l.id + '">详情</button>' +
         '<button class="link-btn" data-edit="' + l.id + '">编辑</button>' +
+        (active ? '<button class="link-btn" data-renew="' + l.id + '">续租</button>' : '') +
         (active ? '<button class="link-btn" data-end="' + l.id + '">终止</button>' : '<button class="link-btn" data-end="' + l.id + '">恢复</button>') +
         '<button class="link-btn danger" data-del="' + l.id + '">删除</button></td></tr>';
   }).join('');
@@ -1417,17 +1418,30 @@ RENDER.leases = async function(){
       '<option value="active"' + (statusFilter==='active'?' selected':'') + '>生效中</option>' +
       '<option value="ended"' + (statusFilter==='ended'?' selected':'') + '>已终止</option></select>' +
       '<span class="t-dim">共 ' + list.length + ' 份租约</span></div>' +
-    '<div class="glass tbl-wrap"><table class="tbl rsp"><thead><tr><th>房间</th><th>租客</th><th>租期</th><th class="num">月租金</th><th class="num">押金</th><th>付租</th><th class="num">账单</th><th>状态</th><th>操作</th></tr></thead>' +
+    '<div class="glass tbl-wrap"><table class="tbl rsp"><thead><tr><th>房间</th><th>租客</th><th>租期</th><th class="num">租金</th><th class="num">押金</th><th>收费</th><th class="num">账单</th><th>状态</th><th>操作</th></tr></thead>' +
     '<tbody>' + (rows || '') + '</tbody></table>' + (list.length ? '' : emptyBox('📄','暂无租约，点击「新建租约」签订')) + '</div>';
 
   $('#leaseStatus').addEventListener('change', e => { window.__leaseStatusFilter = e.target.value; RENDER.leases(); });
   $('#addLease').addEventListener('click', () => leaseForm(null));
   $$('#pageRoot [data-open]').forEach(b => b.addEventListener('click', () => openLeaseDetail(+b.dataset.open)));
   $$('#pageRoot [data-edit]').forEach(b => b.addEventListener('click', () => leaseForm(data.leases.find(l => l.id === +b.dataset.edit))));
+  $$('#pageRoot [data-renew]').forEach(b => b.addEventListener('click', () => renewLeaseForm(data.leases.find(l => l.id === +b.dataset.renew))));
   $$('#pageRoot [data-end]').forEach(b => b.addEventListener('click', async () => {
     const l = data.leases.find(x => x.id === +b.dataset.end);
     if (l.status === 0){
-      if (!(await confirmBox('确定终止 <b>' + esc(leaseLabel(l)) + '</b> 的租约吗？终止后不再自动出账。', { okDanger:true, okText:'终止租约', title:'终止租约' }))) return;
+      /* 未到期结束：先补齐账单到今日，展示结算（待收合计）再确认 */
+      await ensureBillsThrough(todayStr());
+      await loadAll();
+      const lb = data.bills.filter(x => x.leaseId === l.id);
+      const unpaid = lb.filter(x => paidOf(x.id) <= 0.001);
+      const due = r2(unpaid.reduce((s, x) => s + totalOf(x), 0));
+      const ok = await confirmBox(
+        '确定结束 <b>' + esc(leaseLabel(l)) + '</b> 的租约吗？<br><br>' +
+        '结束日：' + todayStr() + '<br>' +
+        '未结清账单：' + unpaid.length + ' 张，待收合计 <b>' + money(due) + '</b><br><br>' +
+        '结束后不再自动出账，历史账单保留。',
+        { okDanger:true, okText:'结束租约', title:'结束租约（未到期）' });
+      if (!ok) return;
       l.status = 1;
     } else {
       if (data.leases.some(o => o.id !== l.id && o.roomId === l.roomId && o.status === 0))
@@ -1485,6 +1499,8 @@ function escalatedMonthlyRent(lease, y, m){
   return r2(mode === 1 ? base * Math.pow(1 + val / 100, yi) : base + val * yi);
 }
 
+function rentLabelTxt(c){ return c === 2 ? '年租金' : '每月租金'; }
+function rentHintTxt(c){ return c === 2 ? '按年计收，每年一张账单；保存修改后未收款的账单会按新年租金重算' : '必填，须大于 0；保存修改后未收款的账单会按新租金重算'; }
 function leaseForm(l){
   const isNew = !l;
   l = l || { roomId:0, tenantId:0, startDate:todayStr(), endDate:'', rentAmount:0, houseDeposit:0, utilityDeposit:0, paymentDay:1, paymentCycle:0, note:'' };
@@ -1501,15 +1517,16 @@ function leaseForm(l){
       '<div class="field"><label>起租日期 <span class="req">*</span></label><input class="input" id="f_start" type="date" value="' + fmtDate(l.startDate) + '"></div>' +
       '<div class="field"><label>租期年数</label><select class="select" id="f_years">' + leaseYearOptions(l) + '</select><div class="input-hint">按年选择，自动算出到期日</div></div>' +
       '<div class="field"><label>到期日期</label><input class="input" id="f_end" type="date" value="' + (l.endDate ? fmtDate(l.endDate) : '') + '"><div class="input-hint" id="f_endHint"></div></div>' +
-      '<div class="field"><label>每月租金（元） <span class="req">*</span></label><input class="input" id="f_rent" type="number" step="0.01" min="0.01" value="' + r2(l.rentAmount) + '"><div class="input-hint">必填，须大于 0；保存修改后未收款的账单会按新租金重算</div></div>' +
+      '<div class="field"><label><span id="f_rentLbl">' + rentLabelTxt(l.paymentCycle) + '</span>（元） <span class="req">*</span></label><input class="input" id="f_rent" type="number" step="0.01" min="0.01" value="' + r2(l.rentAmount) + '"><div class="input-hint" id="f_rentHint">' + rentHintTxt(l.paymentCycle) + '</div></div>' +
       '<div class="field"><label>租金递增</label><select class="select" id="f_esc">' +
         '<option value="0"' + (!(l.escMode > 0) ? ' selected' : '') + '>不递增</option>' +
         '<option value="1"' + (l.escMode === 1 ? ' selected' : '') + '>按比例（每年 +x%）</option>' +
         '<option value="2"' + (l.escMode === 2 ? ' selected' : '') + '>按金额（每年 +x 元）</option></select></div>' +
       '<div class="field"><label id="f_escLbl">每年递增</label><input class="input" id="f_escval" type="number" step="0.01" min="0" value="' + (l.escMode > 0 ? (l.escValue || 0) : '') + '"' + (!(l.escMode > 0) ? ' disabled' : '') + '><div class="input-hint" id="f_escHint"></div></div>' +
-      '<div class="field"><label>付租周期</label><select class="select" id="f_cycle">' +
+      '<div class="field"><label>收费周期</label><select class="select" id="f_cycle">' +
         '<option value="0"' + (l.paymentCycle === 0 ? ' selected' : '') + '>月付（每月一张账单）</option>' +
-        '<option value="1"' + (l.paymentCycle === 1 ? ' selected' : '') + '>季付（三个月一张账单）</option></select></div>' +
+        '<option value="1"' + (l.paymentCycle === 1 ? ' selected' : '') + '>季付（三个月一张账单）</option>' +
+        '<option value="2"' + (l.paymentCycle === 2 ? ' selected' : '') + '>年付（每年一张账单）</option></select></div>' +
       '<div class="field"><label>房屋押金（元）</label><input class="input" id="f_hdep" type="number" step="0.01" min="0" value="' + r2(l.houseDeposit||0) + '"></div>' +
       '<div class="field"><label>水电押金（元）</label><input class="input" id="f_udep" type="number" step="0.01" min="0" value="' + r2(l.utilityDeposit||0) + '"></div>' +
       '<div class="field"><label>每月付租日（1-31）</label><input class="input" id="f_day" type="number" min="1" max="31" value="' + (l.paymentDay || 1) + '"><div class="input-hint">短月自动落到当月最后一天（如 2 月 31 日 → 2 月 28/29 日）</div></div>' +
@@ -1523,7 +1540,7 @@ function leaseForm(l){
       const escMode = +fv(mask, '#f_esc'), escValue = r2(fn(mask, '#f_escval') || 0);
       if (!start) return '请选择起租日期。';
       if (end && end < start) return '到期日期不能早于起租日期。';
-      if (!(rent > 0)) return '月租金为必填项，请填写大于 0 的金额。';
+      if (!(rent > 0)) return rentLabelTxt(+fv(mask,'#f_cycle')) + '为必填项，请填写大于 0 的金额。';
       if (escMode && escValue <= 0) return '请填写有效的每年递增' + (escMode === 1 ? '比例' : '金额') + '。';
       const roomId = +fv(mask, '#f_room'), tenantId = +fv(mask, '#f_tenant');
       /* 同一房间同时只允许一份生效租约 */
@@ -1576,6 +1593,13 @@ function leaseForm(l){
   };
   const mask0 = $('#fmForm').closest('.modal-mask');
   ['#f_hdep','#f_udep'].forEach(s => $(s, mask0).addEventListener('input', upd)); upd();
+  /* 收费周期切换 → 租金标签/提示联动 */
+  const updRentLbl = () => {
+    const c = +$('#f_cycle', mask0).value;
+    $('#f_rentLbl', mask0).textContent = rentLabelTxt(c);
+    $('#f_rentHint', mask0).textContent = rentHintTxt(c);
+  };
+  $('#f_cycle', mask0).addEventListener('change', updRentLbl);
   /* 租期年数 → 到期日联动 */
   const syncEnd = () => {
     const mode = $('#f_years', mask0).value, start = $('#f_start', mask0).value;
@@ -1600,6 +1624,39 @@ function leaseForm(l){
   syncEnd(); syncEsc();
 }
 
+/* 续租：在现到期日（或起租日，长期租约）基础上顺延 N 年，账单自动补齐 */
+function renewLeaseForm(l){
+  const base = l.endDate ? l.endDate : l.startDate;
+  formModal({
+    title:'续租 · ' + esc(leaseLabel(l)), icon:'🔁', iconCls:'g-blue',
+    fields:'<div class="form-grid">' +
+      '<div class="field"><label>当前到期日</label><input class="input" id="rf_now" readonly value="' + (l.endDate ? fmtDate(l.endDate) : '长期（无固定到期日）') + '"></div>' +
+      '<div class="field"><label>续租年限</label><select class="select" id="rf_years">' +
+        Array.from({length:20},(_,i)=>i+1).map(n=>'<option value="'+n+'">'+n+' 年</option>').join('') +
+      '</select><div class="input-hint" id="rf_hint"></div></div>' +
+    '</div>',
+    onSave: async mask => {
+      const n = +fv(mask,'#rf_years');
+      if (!(n > 0)) return '请选择续租年限。';
+      const newEnd = endFromYears(base, n);
+      if (newEnd <= todayStr()) return '续租后到期日不能早于今天，请选择更长的年限。';
+      const nl = Object.assign({}, l, { endDate:newEnd });
+      await DB.put('leases', nl);
+      const rr = await applyLeaseRecalc(nl.id, todayStr().slice(0,7));
+      await refreshAfterSave();
+      toast('已续租至 ' + fmtDate(newEnd) + '，账单已同步（补建 ' + (rr.created||0) + ' 张）', 'ok');
+      RENDER.leases();
+      return null;
+    },
+  });
+  const mask0 = $('#fmForm').closest('.modal-mask');
+  const upd = () => {
+    const n = +$('#rf_years', mask0).value;
+    $('#rf_hint', mask0).textContent = '续租后到期日：' + fmtDate(endFromYears(base, n));
+  };
+  $('#rf_years', mask0).addEventListener('change', upd); upd();
+}
+
 /* 租约详情 */
 function openLeaseDetail(id){
   const l = data.leases.find(x => x.id === id);
@@ -1611,10 +1668,10 @@ function openLeaseDetail(id){
     '<div class="detail-grid">' +
       dItem('状态', l.status === 0 ? '生效中' : '已终止') +
       dItem('租期', fmtDate(l.startDate) + ' ~ ' + (l.endDate ? fmtDate(l.endDate) : '长期')) +
-      dItem('每月租金', money(l.rentAmount)) +
+      dItem(rentLabelTxt(l.paymentCycle), money(l.rentAmount)) +
       dItem('租金递增', l.escMode === 1 ? ('每年 +' + (l.escValue || 0) + '%（按比例复利）') : l.escMode === 2 ? ('每年 +' + (l.escValue || 0) + ' 元/月') : '不递增') +
       dItem('押金合计', money(r2((l.houseDeposit||0)+(l.utilityDeposit||0))) + '（房屋 ' + money(l.houseDeposit||0) + ' / 水电 ' + money(l.utilityDeposit||0) + '）') +
-      dItem('付租方式', CYCLE_NAMES[l.paymentCycle] + ' · 每月 ' + l.paymentDay + ' 号') +
+      dItem('收费方式', CYCLE_NAMES[l.paymentCycle] + (l.paymentCycle === 2 ? '' : ' · 每月 ' + l.paymentDay + ' 号')) +
       dItem('租客联系方式', esc((data.tenants.find(t => t.id === l.tenantId) || {}).phone || '—')) +
     '</div>' +
     (l.note ? '<div class="note-box">' + esc(l.note) + '</div>' : '') +
@@ -1641,8 +1698,8 @@ function dItem(k, v){ return '<div class="d-item"><div class="k">' + k + '</div>
 /* ============================================================
    出账引擎（锚定起租日：账期从起租日顺延，不管自然月1号）
    ============================================================ */
-/* 付租周期折算月数：0=月付 1=季付 */
-function cycleMonths(lease){ return (lease.paymentCycle === 0) ? 1 : 3; }
+/* 收费周期折算月数：0=月付 1=季付 2=年付 */
+function cycleMonths(lease){ const c = lease.paymentCycle|0; return c === 0 ? 1 : c === 1 ? 3 : 12; }
 
 /* 起租日在 n 个月后的同日（当月放不下时取月末，如 1-31 顺延得 2-28） */
 function addAnchorMonths(y, m, d, n){
@@ -1686,9 +1743,10 @@ function tryGetPeriod(lease, k){
     const nx = addAnchorMonths(py, pm, 1, 1);
     dueDate = dueDateOf(nx.y, nx.m, payDay);
   }
-  /* 金额：月付 = 账期首月月租；季付 = 账期覆盖的各自然月月租之和（含递增） */
+  /* 金额：年付=年租金一张账单；月付=账期首月月租；季付=账期覆盖的各自然月月租之和（含递增） */
   let rent;
-  if (cm === 1) rent = escalatedMonthlyRent(lease, py, pm);
+  if (cm === 12) rent = r2(lease.rentAmount || 0);
+  else if (cm === 1) rent = escalatedMonthlyRent(lease, py, pm);
   else {
     let q = 0, y = py, m = pm;
     const ey = +periodEnd.slice(0,4), em = +periodEnd.slice(5,7);
@@ -1851,7 +1909,7 @@ function billPeriodLabel(b){
 function recalcConfirmText(pv){
   const lines = ['修改租金 / 租期 / 付租方式后，系统将按新条款同步该租约的账单：', ''];
   if (pv.recalc.length) lines.push('• ' + pv.recalc.length + ' 张未付账单将重新计算金额 / 到期日（已登记的杂费保留）');
-  if (pv.del.length) lines.push('• ' + pv.del.length + ' 张账单已不在新租期 / 付租周期内，将删除：'
+  if (pv.del.length) lines.push('• ' + pv.del.length + ' 张账单已不在新租期 / 收费周期内，将删除：'
     + pv.del.map(x => String(x.bill.periodStart).slice(0,7)).join('、'));
   if (pv.create.length) lines.push('• ' + pv.create.length + ' 张缺失账单将补建：'
     + pv.create.map(p => p.periodStart.slice(0,7)).join('、'));
@@ -1860,7 +1918,7 @@ function recalcConfirmText(pv){
   return lines.join('\n');
 }
 function blockedText(list){
-  return '以下账期的账单含杂费明细，调整租期 / 付租周期后将不再成立：'
+  return '以下账期的账单含杂费明细，调整租期 / 收费周期后将不再成立：'
     + list.map(billPeriodLabel).join('、')
     + '。请先到账单页移除或改挂这些杂费，再修改租约。';
 }
@@ -1927,7 +1985,7 @@ function backfillForm(leaseId){
       '<div class="field"><label>结束月份 <span class="req">*</span></label><div style="display:flex;gap:8px"><select class="select" id="f_ey">' + yearOpts(nowY) + '</select><select class="select" id="f_em">' + monthOpts(today.getMonth()+1) + '</select></div></div>' +
       '<div class="field"><label>每张账单金额（留空=按租约标准自动计算）</label><input class="input" id="f_amt" type="number" step="0.01" min="0" placeholder="如：1500"></div>' +
       '<div class="field full"><label>备注</label><input class="input" id="f_note" placeholder="如：历史欠款"></div>' +
-      '</div><div class="input-hint">账期从起租日按付租周期顺延（如 3-15 起租月付，账期为 3-15~4-14、4-15~5-14…）；补录区间按账期开始月判定，已有账单的期数自动跳过，不允许补录未来账期。</div>',
+      '</div><div class="input-hint">账期从起租日按收费周期顺延（如 3-15 起租月付，账期为 3-15~4-14、4-15~5-14…）；补录区间按账期开始月判定，已有账单的期数自动跳过，不允许补录未来账期。</div>',
     onSave: async mask => {
       const leaseIdV = +fv(mask, '#f_lease');
       const startYM = fv(mask,'#f_sy') + '-' + pad2(+fv(mask,'#f_sm'));
